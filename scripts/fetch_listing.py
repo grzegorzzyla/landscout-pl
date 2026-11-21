@@ -285,6 +285,38 @@ def fetch_morizon(url: str, transaction: str) -> dict | None:
 
 
 # --- adresowo.pl ----------------------------------------------------------
+_ADRESOWO_PHOTO_ID = re.compile(r"([0-9a-f]+_[0-9a-f]+)_(xbig|big|small)\b")
+
+
+def _adresowo_gallery(html: str) -> list[str]:
+    """Zdjęcia oferty adresowo — tylko z galerii, w kolejności ze strony.
+
+    Galeria to `<img alt="… Zdjęcie N" src="…_xbig-….jpg">`; ta sama fotka występuje też jako
+    `big`/`small` (miniatury), rozpoznawana po identyfikatorze `412f4a_d1a6` — zostawiamy `xbig`.
+    NIE zbieramy `.webp` ze strony: to okładki „podobnych ofert" (`…_cover-….webp`), przez które
+    różne oferty dostawały te same ~12 cudzych zdjęć. Brak galerii → pusta lista, bez fallbacku.
+    Atrybuty czytane osobno, bo kolejność alt/src różni się między slajdem a miniaturą.
+    """
+    order: list[str] = []
+    best: dict[str, tuple[int, str]] = {}
+    rank = {"xbig": 0, "big": 1, "small": 2}
+    for tag in re.findall(r"<img\b[^>]*>", html):
+        alt = re.search(r'\balt="([^"]*)"', tag)
+        src = re.search(r'\bsrc="([^"]+)"', tag)
+        if not (alt and src and re.search(r"Zdjęcie \d+", alt.group(1))):
+            continue
+        url = src.group(1)
+        m = _ADRESOWO_PHOTO_ID.search(url)
+        if not m or "_cover" in url or url.endswith(".webp"):
+            continue
+        pid, variant = m.group(1), m.group(2)
+        if pid not in best:
+            order.append(pid)
+        if pid not in best or rank[variant] < best[pid][0]:
+            best[pid] = (rank[variant], url)
+    return [best[pid][1] for pid in order][:40]
+
+
 def fetch_adresowo(url: str, transaction: str) -> dict | None:
     """Karta oferty adresowo.pl — dane siedzą w JSON-LD (@graph):
     Place{address.streetAddress, geo{latitude,longitude}, name, description} + Offer{price}.
@@ -353,7 +385,7 @@ def fetch_adresowo(url: str, transaction: str) -> dict | None:
     rec["plot_type"] = mt.group(1).lower() if mt else None
     rec["description"] = place.get("description") or None
     rec["owner_type"] = "private"
-    rec["images"] = sorted(set(re.findall(r'https://s\d\.adresowa\.pl/[^"\s]+\.webp', html)))[:40]
+    rec["images"] = _adresowo_gallery(html)
     rec["raw"] = {"street_address": addr or None}
     return rec
 

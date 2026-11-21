@@ -14,6 +14,7 @@ Subkomendy:
   set-status   --id ID --status active|inactive|watch|favorite
   set          --id ID --field contact.phone --value "..."   (wartość parsowana jako JSON, potem string)
   set-tags     --id ID --tags "las,widok,cisza"   (zastępuje całą listę tagów; pusto = wyczyść)
+  scan-regions                                    (tag z województwem dla całej bazy; region_tag.py)
   set-section  --id ID --header "Analiza pogłębiona" (--text "..." | --text-file F | stdin)
   add-photo    --id ID --file PLIK [--file PLIK ...]
   list         [--status S] [--json]
@@ -38,6 +39,7 @@ import yaml
 
 import common
 import legal_status
+import region_tag
 
 LISTINGS_DIR = os.path.join(common.PROJECT_DIR, "properties", "listings")
 DELETED_DIR = os.path.join(LISTINGS_DIR, "deleted")  # oferty SKASOWANE — poza listą/stroną, ale brane do dedup
@@ -217,8 +219,12 @@ def _set_section(body: str, header: str, content: str) -> str:
 # --- upsert ---------------------------------------------------------------
 def upsert_record(record: dict, source_type: str = "listing",
                   status: str | None = None, score: Any = None,
-                  added_by: str | None = None) -> tuple[str, bool]:
-    """Dodaj lub zaktualizuj ogłoszenie. Zwraca (id, created?)."""
+                  added_by: str | None = None,
+                  replace_images: bool = False) -> tuple[str, bool]:
+    """Dodaj lub zaktualizuj ogłoszenie. Zwraca (id, created?).
+
+    replace_images=True: lista `images` z rekordu zastępuje zapisaną NAWET GDY JEST PUSTA (oferta
+    bez galerii). Domyślnie pusta lista niczego nie kasuje, bo zwykle znaczy nieudane pobranie."""
     _ensure_dirs()
     source = record.get("source")
     source_id = record.get("source_id")
@@ -245,8 +251,8 @@ def upsert_record(record: dict, source_type: str = "listing",
         if key in record and record[key] is not None:
             fm[key] = record[key]
     # obrazy ze źródła (URL) — zachowujemy listę do późniejszego pobrania
-    if record.get("images"):
-        fm["images"] = record["images"]
+    if record.get("images") or replace_images:
+        fm["images"] = list(record.get("images") or [])
     if status is not None:
         fm["status"] = status
     if score is not None:
@@ -280,6 +286,9 @@ def upsert_record(record: dict, source_type: str = "listing",
         fm["legal"] = legal
     else:
         fm.pop("legal", None)
+
+    # tag-województwo (do filtrowania na stronie) — patrz region_tag.py
+    region_tag.apply(fm)
 
     # wpis do historii
     if created:
@@ -381,6 +390,10 @@ def set_field(listing_id: str, dotted: str, value: Any) -> None:
         if not isinstance(node, dict):
             raise ValueError(f"Pole '{dotted}' koliduje z wartością nie-słownikową.")
     node[keys[-1]] = value
+    if keys[0] == "parcel":
+        # deep-dive zapisał działkę z ULDK — jej województwo jest pewniejsze niż to spod
+        # współrzędnych z portalu (bez sieci: województwo już jest w `parcel`)
+        region_tag.apply(fm, lookup=False)
     fm["date_updated"] = _now_ts()
     save_listing(listing_id, fm, body)
 
@@ -719,6 +732,30 @@ def scan_legal_all() -> dict:
             "with_kw": with_kw, "flagged": flagged, "details": changed}
 
 
+def scan_regions_all() -> dict:
+    """Dopisz/popraw tag-województwo we WSZYSTKICH ofertach. Idempotentne; ULDK pytany tylko tam,
+    gdzie województwa nie ma ani w `parcel`, ani w regionie z portalu."""
+    ids = list_ids()
+    changed, unknown, per = [], [], {}
+    for listing_id in ids:
+        fm, body = load_listing(listing_id)
+        if region_tag.apply(fm):
+            save_listing(listing_id, fm, body)   # bez date_updated — jak w scan_legal_all
+            changed.append(listing_id)
+        v = next((t for t in fm.get("tags") or [] if region_tag.normalize(t)), None)
+        if v:
+            per[v] = per.get(v, 0) + 1
+        else:
+            unknown.append(listing_id)
+    return {"scanned": len(ids), "changed": len(changed), "per_voivodeship": per,
+            "unknown": unknown}
+
+
+def cmd_scan_regions(args) -> int:
+    print(json.dumps(scan_regions_all(), ensure_ascii=False, indent=2))
+    return 0
+
+
 def cmd_scan_legal(args) -> int:
     print(json.dumps(scan_legal_all(), ensure_ascii=False, indent=2))
     return 0
@@ -853,6 +890,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     sl = sub.add_parser("scan-legal", help="Przelicz stan prawny (nr KW + wzmianki) dla wszystkich ofert")
     sl.set_defaults(func=cmd_scan_legal)
+
+    sr = sub.add_parser("scan-regions", help="Dopisz tag z województwem wszystkim ofertom (ULDK)")
+    sr.set_defaults(func=cmd_scan_regions)
 
     ks = sub.add_parser("known-sources", help="(source, source_id, url) z listings + deleted — do dedup")
     ks.set_defaults(func=cmd_known)

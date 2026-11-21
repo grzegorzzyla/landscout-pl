@@ -94,6 +94,9 @@ w `.gitignore` — baza ofert to prywatne dane użytkownika (PII z ogłoszeń) i
   tylko `m²` gubi WSZYSTKIE duże działki — czyli dokładnie te szukane), a separator tysięcy w cenie
   przychodzi jako encja `&nbsp;`, nie jako `\u00a0` (wtedy wszystkie ceny wychodzą puste, a powierzchnie
   przechodzą i parser wygląda na sprawny). Encje normalizowane przy pobraniu strony.
+  **Galeria karty** (`fetch_listing._adresowo_gallery`): tylko `<img alt="… Zdjęcie N">` (slajdy), dedup
+  po identyfikatorze `412f4a_d1a6` z wyborem wariantu `xbig`, kolejność ze strony. Nigdy `.webp` ze
+  strony — to okładki „podobnych ofert" (`_cover`), przez które różne oferty miały te same zdjęcia.
 - `scrape_facebook.py` — deterministyczny czytnik nowych postów z zarejestrowanych grup FB (Playwright,
   trwały profil w `scripts/.fb_profile/` — gitignored); tryby `--login`, `--add-group`, `--scan`, `--commit`.
   Rejestr grup i znaczniki „ostatnio przeczytane" w `fb_groups.py`.
@@ -107,6 +110,9 @@ w `.gitignore` — baza ofert to prywatne dane użytkownika (PII z ogłoszeń) i
   (przez `fetch_listing`) i **zapisuje do `.md`** + pobiera pełną galerię; idempotentny (ponowny ingest
   odświeża, nie dubluje zdjęć, zachowuje proweniencję i pola użytkownika). Jeden punkt wejścia dla skilla
   `properties-ingest` (agenci) oraz dla endpointu strony (ręczne dodanie linku).
+  `--replace-photos` — galeria wyłącznie z karty: także PUSTA lista kasuje stare `images`/zdjęcia
+  i zeruje `cover`/`map_photo` (bez flagi pusta lista niczego nie kasuje, bo zwykle znaczy awarię
+  pobrania — przez to oferta bez galerii zachowywała i pobierała na nowo złe zdjęcia).
 - `manage_listing.py` (upsert/note/set-status/set/set-tags/set-section/seen/delete/known-sources/add-photo/list/get) —
   bezpieczny merge frontmattera, ID `YYYYMMDD_NNN`, dedup po (source, source_id). Statusy:
   `active/inactive/watch/favorite` (`favorite` = Ulubione → cel pogłębionej analizy). `delete` przenosi
@@ -115,6 +121,10 @@ w `.gitignore` — baza ofert to prywatne dane użytkownika (PII z ogłoszeń) i
   **i** `deleted/` — do dedup w wyszukiwaniu (oferta raz skasowana nie wraca przez ingest). `set-section`
   zapisuje/zastępuje sekcję treści. `set-tags --tags "a,b,c"` zastępuje całą listę tagów oferty
   (frontmatter `tags[]`; trim + dedup case-insensitive; pusto = wyczyść). `fetch_photos.py --id` — pobranie zdjęć.
+  **Tag-województwo** (`region_tag.py`, np. `warmińsko-mazurskie`) nadawany automatycznie przy upsercie
+  i przy zapisie `parcel` z deep-dive; źródło: `parcel.voivodeship` → region z portalu (tylko gdy to
+  nazwa województwa — KOWR wpisuje tam powiat) → ULDK `GetVoivodeshipByXY` (zwraca sam kod TERYT).
+  Najwyżej jeden taki tag na ofertę, inne tagi nietknięte. `scan-regions` przelicza całą bazę.
 - `legal_status.py` — **stan prawny z treści ogłoszenia** (używany przez `manage_listing` przy upsercie,
   pole `legal` we frontmatterze). Wyciąga **numer KW z walidacją cyfry kontrolnej** (wagi 1/3/7 na 12
   znakach; bez walidacji regex łapie numery katastralne) i flaguje wzmianki: `licytacja-komornicza`,
@@ -185,6 +195,11 @@ bez zmiany statusu). **Każda prezentacja oferty z ogłoszenia musi zawierać li
 
 ## Strona (`site/`, Astro 5, tryb SSR + `@astrojs/node`)
 
+**Czat z agenturą** (`/czat`) to powłoka: panel rozmowy po lewej (zwijany, szerokość przeciągana)
+i aplikacja w `<iframe>` po prawej — bo strony robią pełne przeładowania (`location.reload()` po
+każdej mutacji), a panel w layoucie ginąłby razem z trwającym strumieniem odpowiedzi. `?p=` to
+ścieżka w ramce (synchronizowana z paskiem adresu). Link „Czat" w ramce tylko rozwija panel
+(`chatBridge` w `Base.astro`, `postMessage`); `Base` z `shell` pomija wskaźnik/obserwację zadań.
 Strony (`index`, `/dzialka/[id]`) mają `prerender = false` i czytają `../properties/listings/*.md`
 **wprost z dysku na każde żądanie** (`src/server/listings.ts` — `gray-matter` na frontmatter + `marked`
 na treść), bez content-layer cache — każda mutacja (status/notatki/deep-dive) widoczna natychmiast po
@@ -217,6 +232,11 @@ natychmiastowy (strony czytają `.md` świeżo z dysku — patrz wyżej). Claude
 (kolejność: `CLAUDE_EXE` → najnowszy `%APPDATA%\Claude\claude-code\<wer>\claude.exe` → `claude` z PATH),
 a prompt podaje binarce wprost przez argv (`-p … --dangerously-skip-permissions`, stdin odcięty).
 ⭐ Ulubione wyzwala deep-dive, jeśli go wcześniej nie było (rozdzielone od ręcznego „Uruchom deep-dive").
+
+## Testy
+
+`PYTHONIOENCODING=utf-8 python3 -m pytest scripts/tests -q` — offline (fikstury syntetyczne, sieć
+i katalogi bazy podmienione), nie dotyka `properties/`.
 
 ## Zależności
 
