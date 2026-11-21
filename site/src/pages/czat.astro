@@ -1,52 +1,148 @@
 ---
 export const prerender = false;
 import Base from '../layouts/Base.astro';
+
+// Powłoka czatu: panel rozmowy po lewej, aplikacja w ramce po prawej. Dlaczego ramka, a nie panel
+// wbudowany w layout: strony są klasyczne (pełna nawigacja, a każda mutacja robi location.reload()),
+// więc panel w layoucie ginąłby przy każdym przejściu — razem z trwającym strumieniem odpowiedzi.
+// W ramce przeładowuje się tylko aplikacja, a rozmowa toczy się dalej.
+//
+// ?p= to ścieżka strony w ramce (synchronizowana z paskiem adresu, więc odświeżenie wraca w to
+// samo miejsce). Tylko ścieżki tej samej strony i nigdy sama powłoka (powłoka w powłoce).
+const raw = Astro.url.searchParams.get('p') ?? '/';
+const framePath = raw.startsWith('/') && !raw.startsWith('//') && !raw.startsWith('/czat') ? raw : '/';
 ---
 
-<Base title="Czat z agenturą">
-  <header>
-    <a class="iconbtn" href="/" aria-label="Powrót do listy">←</a>
-    <h1>💬 Czat z agenturą</h1>
-    <span class="muted" id="chat-state">nowa rozmowa</span>
-    <button class="btn ghost" id="chat-new" type="button">Nowa rozmowa</button>
-  </header>
+<Base title="Czat z agenturą" shell>
+  <div class="shell" id="shell">
+    <aside class="chat-pane" id="chat-pane">
+      <header>
+        <h1>💬 Agentura</h1>
+        <span class="muted" id="chat-state">nowa rozmowa</span>
+        <button class="iconbtn" id="chat-new" type="button" title="Nowa rozmowa">＋</button>
+        <button class="iconbtn" id="frame-reload" type="button" title="Odśwież widok aplikacji (np. po zmianach zrobionych przez agenta)">↻</button>
+        <button class="iconbtn" id="chat-collapse" type="button" title="Zwiń czat (rozmowa trwa dalej)">«</button>
+        <button class="iconbtn" id="chat-close" type="button" title="Zamknij czat">✕</button>
+      </header>
 
-  <main class="chat-main">
-    <div id="chat-log" class="chat-log">
-      <div class="msg assistant">
-        <p>Cześć. Mam dostęp do Twoich kryteriów, bazy ofert i skili wyszukiwania.</p>
-        <p class="muted">Na przykład:</p>
-        <ul class="muted">
-          <li>„pokaż 5 najtańszych ofert za m² wśród obserwowanych"</li>
-          <li>„zrób deep-dive dla Lubienia i powiedz, czy warto"</li>
-          <li>„poszukaj w gminie Ręczno do 4 zł/m²"</li>
-          <li>„czemu odrzuciłeś ofertę 20260915_402?"</li>
-        </ul>
-      </div>
-    </div>
+      <main class="chat-main">
+        <div id="chat-log" class="chat-log">
+          <div class="msg assistant">
+            <p>Cześć. Mam dostęp do Twoich kryteriów, bazy ofert i skili wyszukiwania.</p>
+            <p class="muted">Na przykład:</p>
+            <ul class="muted">
+              <li>„pokaż 5 najtańszych ofert za m² wśród obserwowanych"</li>
+              <li>„zrób deep-dive dla Lubienia i powiedz, czy warto"</li>
+              <li>„poszukaj w gminie Ręczno do 4 zł/m²"</li>
+              <li>„czemu odrzuciłeś ofertę 20260915_402?"</li>
+            </ul>
+          </div>
+        </div>
 
-    <form id="chat-form" class="chat-form">
-      <textarea id="chat-input" rows="2" placeholder="Napisz wiadomość… (Enter wysyła, Shift+Enter nowa linia)"></textarea>
-      <button class="btn" id="chat-send" type="submit">Wyślij</button>
-    </form>
-  </main>
+        <form id="chat-form" class="chat-form">
+          <textarea id="chat-input" rows="2" placeholder="Napisz wiadomość… (Enter wysyła, Shift+Enter nowa linia)"></textarea>
+          <button class="btn" id="chat-send" type="submit">Wyślij</button>
+        </form>
+      </main>
+    </aside>
+    <div class="chat-split" id="chat-split" role="separator" aria-orientation="vertical" title="Przeciągnij, żeby zmienić szerokość"></div>
+    <iframe class="app-frame" id="app-frame" src={framePath} title="LandScout"></iframe>
+  </div>
+  <button class="chat-fab" id="chat-fab" type="button">💬 Czat</button>
 
   <Fragment slot="scripts">
     <script is:inline>
+      const shell = document.getElementById('shell');
+      const frame = document.getElementById('app-frame');
+      const fab = document.getElementById('chat-fab');
       const log = document.getElementById('chat-log');
       const form = document.getElementById('chat-form');
       const input = document.getElementById('chat-input');
       const sendBtn = document.getElementById('chat-send');
       const state = document.getElementById('chat-state');
 
+      // localStorage zawsze w try/catch — w trybie prywatnym potrafi rzucać
+      const ls = {
+        get(k) { try { return localStorage.getItem(k); } catch { return null; } },
+        set(k, v) { try { localStorage.setItem(k, v); } catch {} },
+        del(k) { try { localStorage.removeItem(k); } catch {} },
+      };
+
+      // ---------- powłoka: ramka, zwijanie, szerokość ----------
+      let framePath = frame.getAttribute('src') || '/';
+      frame.addEventListener('load', () => {
+        let l;
+        try { l = frame.contentWindow.location; } catch { return; }
+        const p = l.pathname + l.search + l.hash;
+        if (p.startsWith('/czat')) { frame.src = '/'; return; }   // powłoka w powłoce — nie
+        framePath = p;
+        history.replaceState(null, '', '/czat?p=' + encodeURIComponent(p));
+        try { document.title = '💬 ' + frame.contentDocument.title; } catch {}
+      });
+      document.getElementById('frame-reload').addEventListener('click', () => {
+        try { frame.contentWindow.location.reload(); } catch { frame.src = framePath; }
+      });
+
+      const isMobile = () => window.matchMedia('(max-width: 640px)').matches;
+      function setCollapsed(c) {
+        shell.classList.toggle('collapsed', c);
+        if (!c) { fab.classList.remove('unread'); input.focus(); }
+      }
+      document.getElementById('chat-collapse').addEventListener('click', () => setCollapsed(true));
+      fab.addEventListener('click', () => setCollapsed(false));
+      // link „Czat" klikany w aplikacji (w ramce) rozwija panel — patrz chatBridge w Base.astro
+      window.addEventListener('message', (e) => {
+        if (e.origin === location.origin && e.data && e.data.type === 'chat:open') setCollapsed(false);
+      });
+      document.getElementById('chat-close').addEventListener('click', () => {
+        if (busy && !confirm('Agentura jeszcze odpowiada. Zamknąć czat? (rozmowę da się wznowić)')) return;
+        location.href = framePath;
+      });
+
+      const WKEY = 'landscout-chat-width';
+      const savedW = parseInt(ls.get(WKEY) || '', 10);
+      if (savedW) shell.style.setProperty('--chat-w', savedW + 'px');
+      const split = document.getElementById('chat-split');
+      split.addEventListener('pointerdown', (e) => {
+        if (isMobile()) return;
+        e.preventDefault();
+        split.setPointerCapture(e.pointerId);
+        shell.classList.add('dragging'); split.classList.add('drag');   // ramka nie połyka zdarzeń
+        const move = (ev) => {
+          const w = Math.max(280, Math.min(window.innerWidth * 0.7, ev.clientX));
+          shell.style.setProperty('--chat-w', Math.round(w) + 'px');
+        };
+        const up = () => {
+          split.removeEventListener('pointermove', move);
+          split.removeEventListener('pointerup', up);
+          shell.classList.remove('dragging'); split.classList.remove('drag');
+          const w = parseInt(shell.style.getPropertyValue('--chat-w'), 10);
+          if (w) ls.set(WKEY, String(w));
+        };
+        split.addEventListener('pointermove', move);
+        split.addEventListener('pointerup', up);
+      });
+
+      // ---------- rozmowa ----------
       // Identyfikator rozmowy trzyma Claude Code; my pamiętamy go tylko po to, żeby kolejna
-      // wiadomość trafiła do tej samej sesji (i przeżyła odświeżenie strony).
+      // wiadomość trafiła do tej samej sesji (i przeżyła odświeżenie strony). Treść rozmowy
+      // pamiętamy osobno — inaczej po zamknięciu i ponownym otwarciu czatu panel byłby pusty,
+      // choć agent wciąż pamięta całą rozmowę.
       const KEY = 'landscout-chat-session';
-      let sessionId = localStorage.getItem(KEY) || null;
+      const LOGKEY = 'landscout-chat-log';
+      let sessionId = ls.get(KEY) || null;
       if (sessionId) state.textContent = 'rozmowa wznowiona';
 
+      function saveLog() {
+        const items = [...log.querySelectorAll('.msg:not(:first-child)')]
+          .filter((n) => !n.classList.contains('streaming'))
+          .map((n) => ({ c: n.className.replace(/^msg\s*/, ''), t: n.textContent }));
+        ls.set(LOGKEY, JSON.stringify(items.slice(-300)));
+      }
+
       document.getElementById('chat-new').addEventListener('click', () => {
-        localStorage.removeItem(KEY);
+        if (busy) return;
+        ls.del(KEY); ls.del(LOGKEY);
         sessionId = null;
         state.textContent = 'nowa rozmowa';
         log.querySelectorAll('.msg:not(:first-child)').forEach((n) => n.remove());
@@ -62,11 +158,11 @@ import Base from '../layouts/Base.astro';
       }
 
       function addTool(name, info) {
-        const d = document.createElement('div');
-        d.className = 'msg tool';
-        d.textContent = '🔧 ' + name + (info ? ' · ' + info : '');
-        log.appendChild(d);
-        log.scrollTop = log.scrollHeight;
+        addMsg('tool', '🔧 ' + name + (info ? ' · ' + info : ''));
+      }
+
+      if (sessionId) {
+        try { (JSON.parse(ls.get(LOGKEY) || '[]') || []).forEach((m) => addMsg(m.c, m.t)); } catch {}
       }
 
       let busy = false;
@@ -75,6 +171,7 @@ import Base from '../layouts/Base.astro';
         if (busy || !text.trim()) return;
         busy = true;
         sendBtn.disabled = true;
+        fab.classList.add('busy');
         addMsg('user', text);
         input.value = '';
 
@@ -82,6 +179,7 @@ import Base from '../layouts/Base.astro';
         const cursor = document.createElement('span');
         cursor.className = 'cursor';
         bubble.appendChild(cursor);
+        let acc = '';
 
         try {
           const res = await fetch('/api/chat', {
@@ -94,7 +192,6 @@ import Base from '../layouts/Base.astro';
           const reader = res.body.getReader();
           const dec = new TextDecoder();
           let buf = '';
-          let acc = '';
 
           while (true) {
             const { done, value } = await reader.read();
@@ -124,10 +221,10 @@ import Base from '../layouts/Base.astro';
                 addMsg('limit', '⏳ ' + e.text);
               } else if (e.type === 'done') {
                 if (e.ok) {
-                  if (sessionId) localStorage.setItem(KEY, sessionId);
+                  if (sessionId) ls.set(KEY, sessionId);
                 } else {
                   addMsg('error', '⚠ ' + (e.error || 'Zadanie nie powiodło się'));
-                  localStorage.removeItem(KEY);   // nie ciągnijmy zepsutej sesji dalej
+                  ls.del(KEY);   // nie ciągnijmy zepsutej sesji dalej
                   sessionId = null;
                   state.textContent = 'nowa rozmowa';
                 }
@@ -142,7 +239,10 @@ import Base from '../layouts/Base.astro';
           bubble.classList.remove('streaming');
           busy = false;
           sendBtn.disabled = false;
-          input.focus();
+          fab.classList.remove('busy');
+          if (shell.classList.contains('collapsed')) fab.classList.add('unread');
+          saveLog();
+          if (!isMobile() || !shell.classList.contains('collapsed')) input.focus();
         }
       }
 

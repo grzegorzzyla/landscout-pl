@@ -1,5 +1,7 @@
 ---
-const { title = 'Działki' } = Astro.props;
+// shell=true: strona-powłoka (/czat) — panel czatu + aplikacja w ramce. Bez wskaźnika zadań
+// i obserwacji zadań: to robi strona w ramce (inaczej powłoka przeładowywałaby się sama).
+const { title = 'Działki', shell = false } = Astro.props;
 ---
 <!doctype html>
 <html lang="pl">
@@ -90,9 +92,32 @@ const { title = 'Działki' } = Astro.props;
       .joblog { max-height: 420px; overflow:auto; background:#0a0c10; border:1px solid var(--border);
         border-radius:8px; padding:10px; font-size:12px; font-family: ui-monospace, monospace;
         white-space: pre-wrap; word-break: break-word; }
-      /* --- czat z agenturą --- */
-      .chat-main { max-width: 900px; margin: 0 auto; padding: 12px 16px 0; display:flex;
-        flex-direction:column; height: calc(100dvh - var(--header-h, 56px)); }
+      /* --- czat z agenturą: powłoka = panel czatu po lewej + aplikacja w ramce po prawej --- */
+      body[data-shell] { overflow:hidden; }
+      .shell { display:flex; height:100dvh; }
+      .chat-pane { width: var(--chat-w, 400px); min-width:280px; max-width:70vw; flex:none;
+        display:flex; flex-direction:column; background:var(--bg); }
+      .chat-pane header { position:static; gap:8px; padding:10px 12px; }
+      .chat-pane header h1 { font-size:16px; margin-right:auto; }
+      .chat-pane .iconbtn { font-size:15px; padding:5px 9px; }
+      .chat-main { flex:1; min-height:0; padding:12px 12px 0; display:flex; flex-direction:column; }
+      .chat-split { width:6px; flex:none; cursor:col-resize; background:var(--border); }
+      .chat-split:hover, .chat-split.drag { background:var(--accent); }
+      .app-frame { flex:1; min-width:0; height:100%; border:0; background:var(--bg); }
+      .shell.dragging .app-frame { pointer-events:none; }
+      .shell.collapsed .chat-pane, .shell.collapsed .chat-split { display:none; }
+      .chat-fab { position:fixed; left:14px; bottom:14px; z-index:50; display:none; background:var(--panel);
+        border:1px solid var(--border); border-radius:999px; padding:8px 14px; font-size:13px; color:var(--text);
+        cursor:pointer; box-shadow:0 4px 16px rgba(0,0,0,.4); }
+      .shell.collapsed ~ .chat-fab { display:block; }
+      .chat-fab.busy { border-color:var(--accent); color:var(--accent); }
+      .chat-fab.unread::after { content:""; display:inline-block; width:8px; height:8px; margin-left:6px;
+        border-radius:50%; background:var(--good); vertical-align:middle; }
+      @media (max-width: 640px){
+        /* na telefonie panel obok aplikacji się nie mieści — przykrywa ją, „zwiń" odsłania */
+        .chat-pane { position:fixed; inset:0; width:100%; max-width:none; z-index:40; }
+        .chat-split { display:none; }
+      }
       .chat-log { flex:1; overflow-y:auto; display:flex; flex-direction:column; gap:10px; padding-bottom:12px; }
       .msg { padding:10px 14px; border-radius:12px; max-width: 85%; white-space: pre-wrap;
         word-wrap: break-word; line-height:1.5; }
@@ -250,13 +275,36 @@ const { title = 'Działki' } = Astro.props;
       }
     </style>
   </head>
-  <body>
+  <body data-shell={shell ? '1' : undefined}>
     <slot />
-    <div class="jobs-ind" id="jobs-ind" hidden>
-      <div class="jobs-list" id="jobs-list" hidden></div>
-      <button class="jobs-btn" id="jobs-btn" type="button">⚙ <span id="jobs-count">—</span></button>
-    </div>
+    {!shell && (
+      <div class="jobs-ind" id="jobs-ind" hidden>
+        <div class="jobs-list" id="jobs-list" hidden></div>
+        <button class="jobs-btn" id="jobs-btn" type="button">⚙ <span id="jobs-count">—</span></button>
+      </div>
+    )}
     <script is:inline>
+      // Czat żyje w powłoce /czat (panel po lewej, aplikacja w ramce obok). Link „Czat" na zwykłej
+      // stronie otwiera powłokę z BIEŻĄCĄ stroną w ramce; w ramce — tylko rozwija panel (bez
+      // zagnieżdżania powłoki w powłoce). Wylogowanie wychodzi z ramki na całe okno.
+      (function chatBridge() {
+        if (document.body.hasAttribute('data-shell')) return;
+        const framed = window.self !== window.top;
+        document.addEventListener('click', (e) => {
+          const a = e.target.closest && e.target.closest('a[href]');
+          if (!a) return;
+          const u = new URL(a.href, location.href);
+          if (u.origin !== location.origin) return;
+          if (u.pathname === '/czat') {
+            e.preventDefault();
+            if (framed) parent.postMessage({ type: 'chat:open' }, location.origin);
+            else location.href = '/czat?p=' + encodeURIComponent(location.pathname + location.search + location.hash);
+          } else if (framed && u.pathname.startsWith('/api/auth/logout')) {
+            a.target = '_top';
+          }
+        }, true);
+      })();
+
       // wysokość sticky-nagłówka → zmienna CSS (mapa klei się dokładnie pod nim, także po zawinięciu filtrów)
       (function syncHeaderHeight() {
         const hdr = document.querySelector('header');
@@ -269,6 +317,7 @@ const { title = 'Działki' } = Astro.props;
 
       // Klient backendu: toast + uruchamianie zadań Claude Code z pollingiem + zmiana statusu.
       (function () {
+        if (document.body.hasAttribute('data-shell')) return;
         let el;
         function box() {
           if (!el) { el = document.createElement('div'); el.className = 'toast';
