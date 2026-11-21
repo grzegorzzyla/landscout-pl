@@ -18,8 +18,11 @@ ENV DEBIAN_FRONTEND=noninteractive \
     PLAYWRIGHT_BROWSERS_PATH=/opt/playwright \
     VIRTUAL_ENV=/opt/venv
 
+# libatomic1: Node wbudowany w Playwrighta (pip, od 1.65) linkuje się z libatomic.so.1, której
+# obraz -slim nie ma — bez niej `playwright install` kończy się kodem 127 („command not found"),
+# choć sam plik `playwright` istnieje.
 RUN apt-get update && apt-get install -y --no-install-recommends \
-      python3 python3-venv ca-certificates git gosu tini tzdata \
+      python3 python3-venv ca-certificates git gosu tini tzdata libatomic1 \
     && rm -rf /var/lib/apt/lists/*
 
 # Python w venv: Debian bookworm blokuje instalację do systemowego Pythona (PEP 668),
