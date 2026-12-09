@@ -14,7 +14,7 @@ Subkomendy:
   set-status   --id ID --status active|inactive|watch|favorite
   set          --id ID --field contact.phone --value "..."   (wartość parsowana jako JSON, potem string)
   set-tags     --id ID --tags "las,widok,cisza"   (zastępuje całą listę tagów; pusto = wyczyść)
-  scan-regions                                    (tag z województwem dla całej bazy; region_tag.py)
+  scan-voivodeships                               (uzupełnij pole voivodeship w całej bazie)
   set-section  --id ID --header "Analiza pogłębiona" (--text "..." | --text-file F | stdin)
   add-photo    --id ID --file PLIK [--file PLIK ...]
   list         [--status S] [--json]
@@ -39,7 +39,7 @@ import yaml
 
 import common
 import legal_status
-import region_tag
+import voivodeship
 
 LISTINGS_DIR = os.path.join(common.PROJECT_DIR, "properties", "listings")
 DELETED_DIR = os.path.join(LISTINGS_DIR, "deleted")  # oferty SKASOWANE — poza listą/stroną, ale brane do dedup
@@ -58,7 +58,7 @@ SCRAPER_FIELDS = [
 KEY_ORDER = [
     "id", "source", "source_id", "source_type", "added_by", "url", "status", "score", "seen", "seen_at",
     "title", "kind", "price", "price_per_m2", "area_m2", "land_type", "transaction", "plot_type",
-    "location", "lat", "lon", "coords_approx", "owner_type",
+    "location", "voivodeship", "lat", "lon", "coords_approx", "owner_type",
     "contact", "mpzp", "media", "legal", "notes", "tags", "parcel", "terrain", "deep_dive",
     "images", "photos", "cover", "map_photo",
     "date_created", "date_added", "date_updated",
@@ -287,8 +287,7 @@ def upsert_record(record: dict, source_type: str = "listing",
     else:
         fm.pop("legal", None)
 
-    # tag-województwo (do filtrowania na stronie) — patrz region_tag.py
-    region_tag.apply(fm)
+    _assign_voivodeship(fm)
 
     # wpis do historii
     if created:
@@ -390,10 +389,6 @@ def set_field(listing_id: str, dotted: str, value: Any) -> None:
         if not isinstance(node, dict):
             raise ValueError(f"Pole '{dotted}' koliduje z wartością nie-słownikową.")
     node[keys[-1]] = value
-    if keys[0] == "parcel":
-        # deep-dive zapisał działkę z ULDK — jej województwo jest pewniejsze niż to spod
-        # współrzędnych z portalu (bez sieci: województwo już jest w `parcel`)
-        region_tag.apply(fm, lookup=False)
     fm["date_updated"] = _now_ts()
     save_listing(listing_id, fm, body)
 
@@ -732,27 +727,32 @@ def scan_legal_all() -> dict:
             "with_kw": with_kw, "flagged": flagged, "details": changed}
 
 
-def scan_regions_all() -> dict:
-    """Dopisz/popraw tag-województwo we WSZYSTKICH ofertach. Idempotentne; ULDK pytany tylko tam,
-    gdzie województwa nie ma ani w `parcel`, ani w regionie z portalu."""
+def _assign_voivodeship(fm: dict) -> bool:
+    """Ustal `voivodeship` (patrz voivodeship.py). ULDK pytany tylko, gdy pole jest puste — tańsze
+    źródła (parcel z deep-dive, region z portalu) mogą je poprawić przy każdym zapisie."""
+    v = voivodeship.resolve(fm, lookup=not fm.get("voivodeship"))
+    if not v or v == fm.get("voivodeship"):
+        return False
+    fm["voivodeship"] = v
+    return True
+
+
+def scan_voivodeships_all() -> dict:
+    """Uzupełnij `voivodeship` we WSZYSTKICH ofertach. Idempotentne, bez ruszania date_updated."""
     ids = list_ids()
-    changed, unknown, per = [], [], {}
+    changed, per = 0, {}
     for listing_id in ids:
         fm, body = load_listing(listing_id)
-        if region_tag.apply(fm):
-            save_listing(listing_id, fm, body)   # bez date_updated — jak w scan_legal_all
-            changed.append(listing_id)
-        v = next((t for t in fm.get("tags") or [] if region_tag.normalize(t)), None)
-        if v:
-            per[v] = per.get(v, 0) + 1
-        else:
-            unknown.append(listing_id)
-    return {"scanned": len(ids), "changed": len(changed), "per_voivodeship": per,
-            "unknown": unknown}
+        if _assign_voivodeship(fm):
+            save_listing(listing_id, fm, body)
+            changed += 1
+        key = fm.get("voivodeship") or "(nieznane)"
+        per[key] = per.get(key, 0) + 1
+    return {"scanned": len(ids), "changed": changed, "per_voivodeship": per}
 
 
-def cmd_scan_regions(args) -> int:
-    print(json.dumps(scan_regions_all(), ensure_ascii=False, indent=2))
+def cmd_scan_voivodeships(args) -> int:
+    print(json.dumps(scan_voivodeships_all(), ensure_ascii=False, indent=2))
     return 0
 
 
@@ -891,8 +891,8 @@ def build_parser() -> argparse.ArgumentParser:
     sl = sub.add_parser("scan-legal", help="Przelicz stan prawny (nr KW + wzmianki) dla wszystkich ofert")
     sl.set_defaults(func=cmd_scan_legal)
 
-    sr = sub.add_parser("scan-regions", help="Dopisz tag z województwem wszystkim ofertom (ULDK)")
-    sr.set_defaults(func=cmd_scan_regions)
+    sv = sub.add_parser("scan-voivodeships", help="Uzupełnij pole voivodeship wszystkim ofertom (ULDK)")
+    sv.set_defaults(func=cmd_scan_voivodeships)
 
     ks = sub.add_parser("known-sources", help="(source, source_id, url) z listings + deleted — do dedup")
     ks.set_defaults(func=cmd_known)

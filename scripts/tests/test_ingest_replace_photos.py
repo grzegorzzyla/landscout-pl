@@ -29,7 +29,7 @@ def db(tmp_path, monkeypatch):
     monkeypatch.setattr(ml, "DELETED_DIR", str(listings / "deleted"))
     monkeypatch.setattr(ml, "PHOTOS_DIR", str(tmp_path / "photos"))
     monkeypatch.setattr(ml.common, "geocode", lambda q: None)
-    monkeypatch.setattr(ml.region_tag, "lookup_uldk", lambda lat, lon: None)
+    monkeypatch.setattr(ml.voivodeship, "lookup_uldk", lambda lat, lon: None)
 
     def fake_photos(listing_id, urls, max_count):
         fm, body = ml.load_listing(listing_id)

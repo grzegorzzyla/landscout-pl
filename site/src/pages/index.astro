@@ -54,8 +54,10 @@ const center = points.length
 
 const scoreClass = (s) => (s == null ? 's-na' : s >= 75 ? 's-hi' : s >= 50 ? 's-mid' : 's-lo');
 
-// znane tagi ze wszystkich ofert — do filtra „tagi" (zaznaczenie = AND)
-const allTags = [...new Set(entries.flatMap((e) => e.data.tags ?? []))].sort((a, b) => a.localeCompare(b, 'pl'));
+// Filtr „tagi" (zaznaczenie = AND) obejmuje też województwo — to osobne pole, nie tag użytkownika,
+// ale do filtrowania ma działać jak tag.
+const filterTags = (d) => [...(d.tags ?? []), ...(d.voivodeship ? [d.voivodeship] : [])];
+const allTags = [...new Set(entries.flatMap((e) => filterTags(e.data)))].sort((a, b) => a.localeCompare(b, 'pl'));
 ---
 <Base title={`Działki (${entries.length})`}>
   <header>
@@ -161,7 +163,7 @@ const allTags = [...new Set(entries.flatMap((e) => e.data.tags ?? []))].sort((a,
             data-score={d.score ?? ''}
             data-added={d.date_added ?? ''}
             data-updated={d.date_updated ?? ''}
-            data-tags={JSON.stringify(d.tags ?? [])}
+            data-tags={JSON.stringify(filterTags(d))}
             data-text={[
               d.title ?? '', d.location?.city ?? '',
               d.id ?? '',                                              // pełne id, np. 20260629_051

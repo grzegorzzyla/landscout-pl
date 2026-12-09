@@ -156,6 +156,11 @@ PYTHONIOENCODING=utf-8 python scripts/manage_listing.py set --id <id> --field te
 PYTHONIOENCODING=utf-8 python scripts/manage_listing.py set --id <id> --field terrain.aspect    --value "<N/S/...>"
 PYTHONIOENCODING=utf-8 python scripts/manage_listing.py set --id <id> --field deep_dive.date     --value "<RRRR-MM-DD>"
 ```
+Tylko przy `confirmed: true`: województwo działki z ULDK (małymi literami, np. `łódzkie`) zapisz też do
+pola filtra — portal i centroid miejscowości mogły wskazać sąsiednie województwo:
+```
+PYTHONIOENCODING=utf-8 python scripts/manage_listing.py set --id <id> --field voivodeship --value "<parcel.voivodeship>"
+```
 W sekcji „## Analiza pogłębiona": gdy `coords_orientacyjne=false` (numer rozwiązany) napisz „pozycja z
 geoportalu — współrzędne pewne" i podaj `geoportal_url` + `gmaps_url`. Gdy `confirmed:false` napisz wprost
 „nr działki niepotwierdzony — wskaż punkt na mapie lub podaj nr z ogłoszenia" i zaznacz, że współrzędne są

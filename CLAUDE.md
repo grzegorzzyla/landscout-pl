@@ -121,10 +121,11 @@ w `.gitignore` — baza ofert to prywatne dane użytkownika (PII z ogłoszeń) i
   **i** `deleted/` — do dedup w wyszukiwaniu (oferta raz skasowana nie wraca przez ingest). `set-section`
   zapisuje/zastępuje sekcję treści. `set-tags --tags "a,b,c"` zastępuje całą listę tagów oferty
   (frontmatter `tags[]`; trim + dedup case-insensitive; pusto = wyczyść). `fetch_photos.py --id` — pobranie zdjęć.
-  **Tag-województwo** (`region_tag.py`, np. `warmińsko-mazurskie`) nadawany automatycznie przy upsercie
-  i przy zapisie `parcel` z deep-dive; źródło: `parcel.voivodeship` → region z portalu (tylko gdy to
-  nazwa województwa — KOWR wpisuje tam powiat) → ULDK `GetVoivodeshipByXY` (zwraca sam kod TERYT).
-  Najwyżej jeden taki tag na ofertę, inne tagi nietknięte. `scan-regions` przelicza całą bazę.
+  **Województwo** (`voivodeship.py`, pole `voivodeship`, np. `warmińsko-mazurskie`) ustalane przy
+  upsercie: `parcel.voivodeship` → region z portalu (tylko gdy to nazwa województwa — KOWR wpisuje tam
+  powiat) → ULDK `GetVoivodeshipByXY` (zwraca sam kod TERYT; pytany tylko, gdy pole puste). **Osobne pole,
+  nie tag:** `tags[]` edytuje użytkownik, a wartość wyliczana w tej samej liście walczyła z jego edycją;
+  strona dokleja województwo do filtra „Tagi" sama. `scan-voivodeships` uzupełnia całą bazę.
 - `legal_status.py` — **stan prawny z treści ogłoszenia** (używany przez `manage_listing` przy upsercie,
   pole `legal` we frontmatterze). Wyciąga **numer KW z walidacją cyfry kontrolnej** (wagi 1/3/7 na 12
   znakach; bez walidacji regex łapie numery katastralne) i flaguje wzmianki: `licytacja-komornicza`,

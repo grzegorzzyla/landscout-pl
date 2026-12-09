@@ -74,6 +74,7 @@ const point = d.lat != null && d.lon != null ? { lat: d.lat, lon: d.lon, approx:
         <button class="btn ghost" id="tags-edit-btn" type="button">Edytuj tagi</button>
       </div>
       <div class="tags-view" id="tags-view">
+        {d.voivodeship && <span class="chip" title="Województwo — wyliczane, nie do edycji; filtr „Tagi” na liście je obejmuje">📍 {d.voivodeship}</span>}
         {tags.length === 0 && <span class="muted">Brak tagów.</span>}
         {tags.map((t) => <span class="tag">{t}</span>)}
       </div>

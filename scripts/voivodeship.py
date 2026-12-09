@@ -1,5 +1,5 @@
 """
-region_tag.py — tag z województwem oferty (np. `warmińsko-mazurskie`) do filtrowania na stronie.
+voivodeship.py — województwo oferty (pole `voivodeship`, np. `warmińsko-mazurskie`) do filtrowania.
 
 Skąd województwo, w kolejności zaufania:
   1. `parcel.voivodeship` — z deep-dive (ULDK, dla potwierdzonej działki pewne),
@@ -9,9 +9,8 @@ Skąd województwo, w kolejności zaufania:
      stąd lokalna tabela kodów. Centroid miejscowości (`coords_approx`) wystarcza — województwo to
      za duża jednostka, by przybliżona pozycja ją myliła (poza pojedynczymi wsiami na granicy).
 
-Tag regionu jest „zarządzany": oferta ma najwyżej JEDEN tag-województwo, a inny jest podmieniany
-(np. po deep-dive, który przeniósł działkę). Pozostałych tagów użytkownika nie ruszamy. Gdy
-województwa nie da się ustalić, tagi zostają bez zmian.
+Osobne pole, NIE tag: `tags[]` edytuje użytkownik (popup zastępuje całą listę), a wartość wyliczana
+w tej samej liście walczyła z jego edycją. Strona dokleja województwo do filtra tagów sama.
 """
 from __future__ import annotations
 
@@ -51,7 +50,7 @@ def lookup_uldk(lat: float, lon: float, timeout: float = 8.0) -> str | None:
         return None
 
 
-def voivodeship_for(fm: dict, lookup: bool = True) -> str | None:
+def resolve(fm: dict, lookup: bool = True) -> str | None:
     v = normalize((fm.get("parcel") or {}).get("voivodeship"))
     if v:
         return v
@@ -64,16 +63,3 @@ def voivodeship_for(fm: dict, lookup: bool = True) -> str | None:
         except (TypeError, ValueError):
             return None
     return None
-
-
-def apply(fm: dict, lookup: bool = True) -> bool:
-    """Ustaw tag-województwo w `fm` (w miejscu). Zwraca True, gdy lista tagów się zmieniła."""
-    v = voivodeship_for(fm, lookup)
-    if not v:
-        return False
-    old = list(fm.get("tags") or [])
-    new = [t for t in old if normalize(t) is None] + [v]
-    if new == old:
-        return False
-    fm["tags"] = new
-    return True
