@@ -219,12 +219,8 @@ def _set_section(body: str, header: str, content: str) -> str:
 # --- upsert ---------------------------------------------------------------
 def upsert_record(record: dict, source_type: str = "listing",
                   status: str | None = None, score: Any = None,
-                  added_by: str | None = None,
-                  replace_images: bool = False) -> tuple[str, bool]:
-    """Dodaj lub zaktualizuj ogłoszenie. Zwraca (id, created?).
-
-    replace_images=True: lista `images` z rekordu zastępuje zapisaną NAWET GDY JEST PUSTA (oferta
-    bez galerii). Domyślnie pusta lista niczego nie kasuje, bo zwykle znaczy nieudane pobranie."""
+                  added_by: str | None = None) -> tuple[str, bool]:
+    """Dodaj lub zaktualizuj ogłoszenie. Zwraca (id, created?)."""
     _ensure_dirs()
     source = record.get("source")
     source_id = record.get("source_id")
@@ -250,9 +246,14 @@ def upsert_record(record: dict, source_type: str = "listing",
     for key in SCRAPER_FIELDS:
         if key in record and record[key] is not None:
             fm[key] = record[key]
-    # obrazy ze źródła (URL) — zachowujemy listę do późniejszego pobrania
-    if record.get("images") or replace_images:
-        fm["images"] = list(record.get("images") or [])
+    # Galeria ze źródła (URL-e do pobrania). None = źródło jej nie podaje → zostaje zapisana;
+    # [] = karta bez zdjęć → czyścimy. Zdjęcia są pobierane od nowa jako NN.jpg po kolei, więc
+    # po zmianie galerii cover/map_photo wskazywałyby cudze pliki — zerujemy je razem z nią.
+    images = record.get("images")
+    if images is not None and list(images) != (fm.get("images") or []):
+        fm["images"] = list(images)
+        fm.pop("cover", None)
+        fm.pop("map_photo", None)
     if status is not None:
         fm["status"] = status
     if score is not None:

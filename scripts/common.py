@@ -185,7 +185,7 @@ def empty_record() -> dict[str, Any]:
         "lon": None,
         "coords_approx": True,   # czy współrzędne są przybliżone (z listingu)
         "owner_type": None,      # private | agency | developer
-        "images": [],            # lista URL
+        "images": None,          # lista URL; None = źródło nie podaje galerii (≠ [] = karta bez zdjęć)
         "date_created": None,    # ISO
         "description": None,
         "raw": {},               # surowe pola pomocnicze (lekki podzbiór)

@@ -18,8 +18,6 @@ Użycie:
   python ingest_listing.py --url <URL> [--added-by search|user] [--score N] [--max-photos 20]
   python ingest_listing.py --urls-file links.txt [--added-by user]      # po jednym URL w linii
   python ingest_listing.py --records-file recs.json [--added-by search] # gotowe rekordy (np. FB)
-  … --replace-photos   # galeria wyłącznie z karty: także PUSTA lista kasuje stare images/zdjęcia,
-                       # a cover/map_photo są zerowane (wskazywały na pliki sprzed podmiany)
 
 Wynik (stdout JSON): pojedynczy obiekt lub tablica obiektów:
   {"url","id","created","source","title","photos","error"}
@@ -52,14 +50,9 @@ def guess_land_type(rec: dict) -> str | None:
     return None
 
 
-def _fetch_photos_and_landtype(listing_id: str, rec: dict, max_photos: int, out: dict,
-                               replace_photos: bool = False) -> None:
+def _fetch_photos_and_landtype(listing_id: str, rec: dict, max_photos: int, out: dict) -> None:
     """Wspólny finał ingestu: idempotentne pobranie galerii + zgadnięcie land_type. Aktualizuje `out`."""
     try:
-        if replace_photos:
-            # cover/map_photo to ścieżki do plików, które za chwilę powstaną od nowa z innej galerii
-            ml.set_field(listing_id, "cover", None)
-            ml.set_field(listing_id, "map_photo", None)
         # idempotencja: wyczyść dotychczasowe zdjęcia, by ponowny ingest nie dublował galerii
         import os, glob
         dest = os.path.join(ml.PHOTOS_DIR, listing_id)
@@ -85,7 +78,7 @@ def _fetch_photos_and_landtype(listing_id: str, rec: dict, max_photos: int, out:
 
 
 def ingest_one(url: str, added_by: str = "search", score: int | None = None,
-               max_photos: int = 20, replace_photos: bool = False) -> dict:
+               max_photos: int = 20) -> dict:
     out: dict = {"url": url, "id": None, "created": None, "source": None,
                  "title": None, "photos": 0, "error": None}
     records, meta = fetch_listing.fetch(url)
@@ -96,18 +89,18 @@ def ingest_one(url: str, added_by: str = "search", score: int | None = None,
     rec = records[0]
     out["title"] = rec.get("title")
     try:
-        listing_id, created = ml.upsert_record(rec, source_type="listing", score=score,
-                                               added_by=added_by, replace_images=replace_photos)
+        listing_id, created = ml.upsert_record(rec, source_type="listing",
+                                               score=score, added_by=added_by)
     except Exception as exc:  # noqa: BLE001
         out["error"] = f"zapis .md nieudany: {exc}"
         return out
     out["id"], out["created"] = listing_id, created
-    _fetch_photos_and_landtype(listing_id, rec, max_photos, out, replace_photos)
+    _fetch_photos_and_landtype(listing_id, rec, max_photos, out)
     return out
 
 
 def ingest_record(rec: dict, added_by: str = "search", score: int | None = None,
-                  max_photos: int = 20, replace_photos: bool = False) -> dict:
+                  max_photos: int = 20) -> dict:
     """Ingest z GOTOWEGO rekordu (bez fetch_listing) — dla źródeł bez doczytywalnej karty (Facebook).
     Rekord musi mieć source/source_id (np. source='facebook', source_id='<gid>_<pid>')."""
     out: dict = {"url": rec.get("url"), "id": None, "created": None, "source": rec.get("source"),
@@ -117,13 +110,12 @@ def ingest_record(rec: dict, added_by: str = "search", score: int | None = None,
         return out
     try:
         listing_id, created = ml.upsert_record(rec, source_type=rec.get("source") or "facebook",
-                                               score=score, added_by=added_by,
-                                               replace_images=replace_photos)
+                                               score=score, added_by=added_by)
     except Exception as exc:  # noqa: BLE001
         out["error"] = f"zapis .md nieudany: {exc}"
         return out
     out["id"], out["created"] = listing_id, created
-    _fetch_photos_and_landtype(listing_id, rec, max_photos, out, replace_photos)
+    _fetch_photos_and_landtype(listing_id, rec, max_photos, out)
     return out
 
 
@@ -138,12 +130,10 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--added-by", dest="added_by", choices=["search", "user"], default="search")
     p.add_argument("--score", type=int, default=None)
     p.add_argument("--max-photos", dest="max_photos", type=int, default=20)
-    p.add_argument("--replace-photos", dest="replace_photos", action="store_true",
-                   help="galeria wyłącznie z karty (pusta też kasuje stare), zeruje cover/map_photo")
     args = p.parse_args(argv)
 
     if args.url:
-        result = ingest_one(args.url, args.added_by, args.score, args.max_photos, args.replace_photos)
+        result = ingest_one(args.url, args.added_by, args.score, args.max_photos)
         sys.stdout.write(json.dumps(result, ensure_ascii=False, indent=2) + "\n")
         return 0 if not result.get("error") else 1
 
@@ -151,13 +141,13 @@ def main(argv: list[str] | None = None) -> int:
         with open(args.records_file, encoding="utf-8") as fh:
             data = json.load(fh)
         recs = data.get("listings", data) if isinstance(data, dict) else data
-        results = [ingest_record(r, args.added_by, args.score, args.max_photos, args.replace_photos) for r in recs]
+        results = [ingest_record(r, args.added_by, args.score, args.max_photos) for r in recs]
         sys.stdout.write(json.dumps(results, ensure_ascii=False, indent=2) + "\n")
         return 0
 
     with open(args.urls_file, encoding="utf-8") as fh:
         urls = [ln.strip() for ln in fh if ln.strip()]
-    results = [ingest_one(u, args.added_by, args.score, args.max_photos, args.replace_photos) for u in urls]
+    results = [ingest_one(u, args.added_by, args.score, args.max_photos) for u in urls]
     sys.stdout.write(json.dumps(results, ensure_ascii=False, indent=2) + "\n")
     return 0
 

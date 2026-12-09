@@ -110,9 +110,9 @@ w `.gitignore` — baza ofert to prywatne dane użytkownika (PII z ogłoszeń) i
   (przez `fetch_listing`) i **zapisuje do `.md`** + pobiera pełną galerię; idempotentny (ponowny ingest
   odświeża, nie dubluje zdjęć, zachowuje proweniencję i pola użytkownika). Jeden punkt wejścia dla skilla
   `properties-ingest` (agenci) oraz dla endpointu strony (ręczne dodanie linku).
-  `--replace-photos` — galeria wyłącznie z karty: także PUSTA lista kasuje stare `images`/zdjęcia
-  i zeruje `cover`/`map_photo` (bez flagi pusta lista niczego nie kasuje, bo zwykle znaczy awarię
-  pobrania — przez to oferta bez galerii zachowywała i pobierała na nowo złe zdjęcia).
+  Kontrakt galerii: `images: None` = źródło jej nie podaje (gethome) → zapisana zostaje; `[]` = karta bez
+  zdjęć → czyścimy. Zmiana galerii zeruje `cover`/`map_photo` (zdjęcia pobierane od nowa jako `NN.jpg`
+  po kolei — stara okładka wskazywałaby cudze zdjęcie).
 - `manage_listing.py` (upsert/note/set-status/set/set-tags/set-section/seen/delete/known-sources/add-photo/list/get) —
   bezpieczny merge frontmattera, ID `YYYYMMDD_NNN`, dedup po (source, source_id). Statusy:
   `active/inactive/watch/favorite` (`favorite` = Ulubione → cel pogłębionej analizy). `delete` przenosi

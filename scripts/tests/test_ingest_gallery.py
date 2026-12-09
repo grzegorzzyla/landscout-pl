@@ -1,5 +1,6 @@
-"""Ponowny ingest a stare zdjęcia: domyślnie pusta galeria NIE kasuje zapisanych (zwykle to awaria
-pobierania), z --replace-photos kasuje — także wtedy, gdy oferta naprawdę nie ma zdjęć.
+"""Ponowny ingest a galeria: `images: []` (karta bez zdjęć) czyści zapisaną, `None` (źródło nie podaje
+galerii, np. gethome) ją zostawia, a zmiana galerii zeruje cover/map_photo — pliki NN.jpg są pobierane
+od nowa po kolei, więc stara okładka wskazywałaby cudze zdjęcie.
 
 Na tymczasowej bazie (monkeypatch katalogów) i bez sieci: fetch_listing i pobieranie zdjęć podmienione.
 """
@@ -24,9 +25,8 @@ GOOD = ["https://s2.adresowa.pl/oi/56/67/412f4a_d1a6_xbig-dzialka-rolna-x.jpg"]
 
 @pytest.fixture
 def db(tmp_path, monkeypatch):
-    listings = tmp_path / "listings"
-    monkeypatch.setattr(ml, "LISTINGS_DIR", str(listings))
-    monkeypatch.setattr(ml, "DELETED_DIR", str(listings / "deleted"))
+    monkeypatch.setattr(ml, "LISTINGS_DIR", str(tmp_path / "listings"))
+    monkeypatch.setattr(ml, "DELETED_DIR", str(tmp_path / "listings" / "deleted"))
     monkeypatch.setattr(ml, "PHOTOS_DIR", str(tmp_path / "photos"))
     monkeypatch.setattr(ml.common, "geocode", lambda q: None)
     monkeypatch.setattr(ml.voivodeship, "lookup_uldk", lambda lat, lon: None)
@@ -42,41 +42,47 @@ def db(tmp_path, monkeypatch):
 
     def fake_fetch(url):
         return [{"source": "adresowo", "source_id": "x0test", "url": URL, "title": "Działka test",
-                 "lat": 52.0, "lon": 20.0, "images": list(state["images"])}], {"source": "adresowo"}
+                 "lat": 52.0, "lon": 20.0, "images": state["images"]}], {"source": "adresowo"}
 
     monkeypatch.setattr(fetch_listing, "fetch", fake_fetch)
     return state
 
 
-def _first_ingest(state):
-    out = ingest_listing.ingest_one(URL)
-    lid = out["id"]
+def _ingest_with_cover(state):
+    lid = ingest_listing.ingest_one(URL)["id"]
     ml.set_field(lid, "cover", f"photos/{lid}/01.jpg")
     ml.set_field(lid, "map_photo", f"photos/{lid}/01.jpg")
     return lid
 
 
-def test_default_reingest_keeps_images_when_card_has_none(db):
-    lid = _first_ingest(db)
+def test_card_without_photos_clears_gallery_and_cover(db):
+    lid = _ingest_with_cover(db)
     db["images"] = []
-    ingest_listing.ingest_one(URL)
-    fm, _ = ml.load_listing(lid)
-    assert fm["images"] == BAD          # pusta lista = być może awaria pobrania, nie kasujemy
-
-
-def test_replace_photos_clears_images_when_card_has_none(db):
-    lid = _first_ingest(db)
-    db["images"] = []
-    out = ingest_listing.ingest_one(URL, replace_photos=True)
+    out = ingest_listing.ingest_one(URL)
     fm, _ = ml.load_listing(lid)
     assert fm["images"] == [] and fm["photos"] == [] and out["photos"] == 0
-    assert fm.get("cover") is None and fm.get("map_photo") is None
+    assert "cover" not in fm and "map_photo" not in fm
 
 
-def test_replace_photos_swaps_gallery_and_resets_cover(db):
-    lid = _first_ingest(db)
+def test_changed_gallery_resets_cover(db):
+    lid = _ingest_with_cover(db)
     db["images"] = GOOD
-    ingest_listing.ingest_one(URL, replace_photos=True)
+    ingest_listing.ingest_one(URL)
     fm, _ = ml.load_listing(lid)
     assert fm["images"] == GOOD and len(fm["photos"]) == 1
-    assert fm.get("cover") is None      # wybór okładki do powtórzenia (properties-photos)
+    assert "cover" not in fm                 # wybór okładki do powtórzenia (properties-photos)
+
+
+def test_unchanged_gallery_keeps_cover(db):
+    lid = _ingest_with_cover(db)
+    ingest_listing.ingest_one(URL)
+    fm, _ = ml.load_listing(lid)
+    assert fm["cover"] == f"photos/{lid}/01.jpg" and fm["map_photo"] == f"photos/{lid}/01.jpg"
+
+
+def test_source_without_gallery_keeps_stored_images(db):
+    lid = _ingest_with_cover(db)
+    db["images"] = None                      # np. gethome — nie czyta zdjęć z karty
+    ingest_listing.ingest_one(URL)
+    fm, _ = ml.load_listing(lid)
+    assert fm["images"] == BAD and fm["cover"] == f"photos/{lid}/01.jpg"
