@@ -200,7 +200,8 @@ bez zmiany statusu). **Każda prezentacja oferty z ogłoszenia musi zawierać li
 i aplikacja w `<iframe>` po prawej — bo strony robią pełne przeładowania (`location.reload()` po
 każdej mutacji), a panel w layoucie ginąłby razem z trwającym strumieniem odpowiedzi. `?p=` to
 ścieżka w ramce (synchronizowana z paskiem adresu). Link „Czat" w ramce tylko rozwija panel
-(`chatBridge` w `Base.astro`, `postMessage`); `Base` z `shell` pomija wskaźnik/obserwację zadań.
+(`chatBridge` w `Base.astro`, `postMessage`). Powłoka ma własny layout `Shell.astro` — bez wskaźnika
+i obserwacji zadań z `Base` (przeładowywałyby powłokę i przerywały rozmowę); wspólne style w `Head.astro`.
 Strony (`index`, `/dzialka/[id]`) mają `prerender = false` i czytają `../properties/listings/*.md`
 **wprost z dysku na każde żądanie** (`src/server/listings.ts` — `gray-matter` na frontmatter + `marked`
 na treść), bez content-layer cache — każda mutacja (status/notatki/deep-dive) widoczna natychmiast po
@@ -241,7 +242,10 @@ i katalogi bazy podmienione), nie dotyka `properties/`.
 
 ## Zależności
 
-`pip install -r scripts/requirements.txt` (httpx, lxml, PyYAML, playwright). Fallback Otodom oraz
+`pip install -r scripts/requirements.txt` (httpx, lxml, PyYAML, playwright — zakresy, bo lokalny Python
+bywa starszy). Obraz Dockera instaluje je z **`docker/constraints.txt`** (pełny `pip freeze` z produkcji)
+i z przypiętym Claude Code (`ARG CLAUDE_CODE_VERSION`): bez tego redeploy bez cache pobierał
+nieprzetestowane wydania. Podbicie wersji = zmiana tych plików i pełny build. Fallback Otodom oraz
 skaner Facebooka wymagają `python -m playwright install chromium`.
 **Sprawdź, którym interpreterem masz zależności** — na macOS `python` bywa innym Pythonem niż ten, do
 którego `pip` instalował (`python -c "import yaml"`); wtedy uruchamiaj skrypty przez `python3`.
