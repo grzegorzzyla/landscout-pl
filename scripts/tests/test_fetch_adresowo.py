@@ -10,12 +10,7 @@ zawierają dane sprzedającego.
 """
 from __future__ import annotations
 
-import sys
-from pathlib import Path
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-
-import fetch_listing  # noqa: E402
+import fetch_listing
 
 CDN = "https://s2.adresowa.pl/oi"
 
@@ -95,3 +90,9 @@ def test_no_gallery_gives_empty_list():
 def test_limit_40():
     html = "".join(_slide(f"{i:06x}_abcd", i + 1) for i in range(55))
     assert len(fetch_listing._adresowo_gallery(html)) == 40
+
+
+def test_gallery_served_as_webp_is_kept():
+    # rolę wyznacza alt + identyfikator, nie format — galeria w webp nie może zniknąć po cichu
+    html = _slide("412f4a_d1a6", 1).replace(".jpg", ".webp") + SIMILAR
+    assert _ids(fetch_listing._adresowo_gallery(html)) == ["412f4a_d1a6"]

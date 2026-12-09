@@ -1,15 +1,10 @@
 """Województwo: źródła w kolejności zaufania i osobne pole, które nie rusza tagów użytkownika."""
 from __future__ import annotations
 
-import sys
-from pathlib import Path
-
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-
-import manage_listing as ml  # noqa: E402
-import voivodeship as V  # noqa: E402
+import manage_listing as ml
+import voivodeship as V
 
 
 def test_normalize():

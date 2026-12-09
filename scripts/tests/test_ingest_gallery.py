@@ -6,17 +6,12 @@ Na tymczasowej bazie (monkeypatch katalogów) i bez sieci: fetch_listing i pobie
 """
 from __future__ import annotations
 
-import sys
-from pathlib import Path
-
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-
-import fetch_listing  # noqa: E402
-import fetch_photos  # noqa: E402
-import ingest_listing  # noqa: E402
-import manage_listing as ml  # noqa: E402
+import fetch_listing
+import fetch_photos
+import ingest_listing
+import manage_listing as ml
 
 URL = "https://adresowo.pl/o/dzialka-rolna-test-x0test"
 BAD = ["https://s2.adresowa.pl/oi/3f/1c/39e0f4_ee61_cover@2x-dzialka-rolna-x.webp"]

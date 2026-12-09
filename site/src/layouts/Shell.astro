@@ -1,0 +1,16 @@
+---
+// Layout powłoki czatu (/czat): same style, bez wskaźnika i obserwacji zadań z Base — te działają
+// w stronie w ramce, a w powłoce przeładowywałyby ją samą (i przerywały rozmowę).
+import Head from './Head.astro';
+const { title } = Astro.props;
+---
+<!doctype html>
+<html lang="pl">
+  <head>
+    <Head title={title} />
+  </head>
+  <body class="shell-body">
+    <slot />
+    <slot name="scripts" />
+  </body>
+</html>

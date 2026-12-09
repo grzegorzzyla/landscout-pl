@@ -1,6 +1,6 @@
 ---
 export const prerender = false;
-import Base from '../layouts/Base.astro';
+import Shell from '../layouts/Shell.astro';
 
 // Powłoka czatu: panel rozmowy po lewej, aplikacja w ramce po prawej. Dlaczego ramka, a nie panel
 // wbudowany w layout: strony są klasyczne (pełna nawigacja, a każda mutacja robi location.reload()),
@@ -13,7 +13,7 @@ const raw = Astro.url.searchParams.get('p') ?? '/';
 const framePath = raw.startsWith('/') && !raw.startsWith('//') && !raw.startsWith('/czat') ? raw : '/';
 ---
 
-<Base title="Czat z agenturą" shell>
+<Shell title="Czat z agenturą">
   <div class="shell" id="shell">
     <aside class="chat-pane" id="chat-pane">
       <header>
@@ -253,4 +253,4 @@ const framePath = raw.startsWith('/') && !raw.startsWith('//') && !raw.startsWit
       input.focus();
     </script>
   </Fragment>
-</Base>
+</Shell>
