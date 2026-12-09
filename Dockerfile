@@ -34,13 +34,16 @@ WORKDIR /app
 
 # Zależności Pythona osobną warstwą — rzadko się zmieniają, więc cache trzyma się długo.
 COPY scripts/requirements.txt scripts/requirements.txt
-RUN pip install --no-cache-dir -r scripts/requirements.txt
+COPY docker/constraints.txt docker/constraints.txt
+RUN pip install --no-cache-dir -r scripts/requirements.txt -c docker/constraints.txt
 
 # Chromium potrzebny do: fallbacku Otodom (gdy zwróci 403) i skanera grup Facebooka.
 RUN playwright install --with-deps chromium
 
 # Claude Code — agentura (skille, ocena, deep-dive, docelowo czat).
-RUN npm install -g @anthropic-ai/claude-code
+# Wersja przypięta: czat parsuje `stream-json` CLI, a nowe wydanie może zmienić jego format.
+ARG CLAUDE_CODE_VERSION=2.1.330
+RUN npm install -g @anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}
 
 # Zależności strony osobną warstwą, przed skopiowaniem kodu (cache).
 COPY site/package.json site/package-lock.json site/

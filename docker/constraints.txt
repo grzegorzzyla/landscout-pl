@@ -1,0 +1,16 @@
+# Pełny zestaw wersji Pythona dla obrazu (`pip install -r scripts/requirements.txt -c …`), łącznie
+# z zależnościami pośrednimi — zrzut `pip freeze` z działającej produkcji. Bez tego redeploy bez
+# cache pobierał nieprzetestowane wydania (Playwright 1.65 wyłożył build na brakującej libatomic1).
+# Osobno od requirements.txt, bo lokalny Python bywa starszy (macOS: 3.9 nie dostaje PyYAML 6.0.4
+# ani Playwrighta >1.60) — tam zostają zakresy. Podbicie = świadoma zmiana tego pliku i pełny build.
+anyio==4.16.0
+certifi==2026.11.20
+greenlet==3.5.6
+h11==0.16.0
+httpcore==1.0.9
+httpx==0.28.1
+idna==3.20
+lxml==6.1.3
+playwright==1.65.2
+PyYAML==6.0.4
+typing_extensions==4.16.0
