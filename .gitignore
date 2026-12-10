@@ -26,6 +26,8 @@ site/.astro/
 **/__pycache__/
 *.pyc
 scripts/.cache/
+# raporty archify (diagramy, analiza kodu) — lokalne, ze ścieżkami z tej maszyny
+.archify/
 
 # --- sesja Facebook (zalogowany profil Playwright — NIGDY do repo) ---
 # (wzorzec z gwiazdką łapie też odłożone kopie profilu — mają ciasteczka sesji)
