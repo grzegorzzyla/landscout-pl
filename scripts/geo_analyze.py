@@ -555,8 +555,10 @@ def fetch_nuisances(lat: float, lon: float, radius: int = 2500) -> dict:
 def nuisance_notes(nui: dict) -> list[str]:
     """Zamienia zbyt bliskie uciążliwości na czytelne ostrzeżenia."""
     notes: list[str] = []
-    if not isinstance(nui, dict) or "error" in nui:
+    if not isinstance(nui, dict):
         return notes
+    if "error" in nui:
+        return [nui["error"]]
     for cat, thr in _NUISANCE_ALERT_M.items():
         v = nui.get(cat)
         if isinstance(v, dict) and v.get("dist_m") is not None and v["dist_m"] <= thr:
@@ -693,6 +695,107 @@ def build_links(lat: float, lon: float, parcel: dict) -> dict:
     }
 
 
+def _resolve_parcel_no(no: str, name_cands: list[str], admin: dict, offer_area: float | None) -> dict | None:
+    for nm in name_cands:
+        picked = _pick_candidate(fetch_parcels_by_name_nr(f"{nm} {no}"), admin, offer_area)
+        if picked:
+            picked["_via"] = f'nazwa obrębu „{nm}” + nr'
+            return picked
+    if admin.get("teryt_gmina") and admin.get("obreb_number"):
+        res = fetch_parcel_by_id(f"{admin['teryt_gmina']}.{admin['obreb_number']}.{no}")
+        if "error" not in res:
+            res["_via"] = "obręb spod współrzędnych + nr"
+            return res
+    return None
+
+
+def _resolve_parcel_nos(parcel_nos: list[str], region_names: list[str] | None, admin: dict,
+                        offer_area: float | None) -> tuple[list[dict], list[str]]:
+    """DETERMINISTYCZNE rozwiązanie numeru(ów) działki podanych WPROST w ogłoszeniu (wyłuskuje je skill/LLM
+    i podaje przez --parcel-no; nazwę obrębu/miejscowości przez --region-name). NUMER MA PIERWSZEŃSTWO
+    NAD WSPÓŁRZĘDNYMI z portalu, więc kolejność:
+      1) nazwa obrębu + numer (GetParcelByIdOrNr) — walidacja powiatem spod współrzędnych + polem z oferty,
+      2) fallback: obręb spod współrzędnych + numer (GetParcelById) — gdy nazwa nie zadziałała/nie podano."""
+    # kandydaci nazw obrębu: najpierw jawnie podane, potem miejscowość spod współrzędnych (bywa == obręb)
+    name_cands = [n for n in (region_names or []) if n and n.strip()]
+    if admin.get("region") and admin["region"] not in name_cands:
+        name_cands.append(admin["region"])
+    resolved: list[dict] = []
+    notes: list[str] = []
+    for no in parcel_nos:
+        cand = _resolve_parcel_no(no, name_cands, admin, offer_area)
+        if cand:
+            resolved.append(cand)
+        else:
+            notes.append(f"Nie rozwiązano nr działki {no} — ani po nazwie obrębu "
+                         f"({', '.join(name_cands) or 'brak nazwy'}), ani spod współrzędnych.")
+    return resolved, notes
+
+
+def _parcel_from_resolved(resolved: list[dict], admin: dict, offer_area: float | None,
+                          lat: float, lon: float) -> tuple[dict, list[str]]:
+    """`lat`/`lon` = pozycja działki z geoportalu (nie współrzędne z ogłoszenia — te są orientacyjne)."""
+    first = resolved[0]
+    area_total = sum(r.get("area_m2_geom") or 0 for r in resolved) or None
+    # TERYT gminy/obrębu z ID ROZWIĄZANEJ działki (a NIE z by-XY — obręb bywa inny niż spod współrzędnych)
+    idparts = str(first.get("id") or "").split(".")
+    via = first.get("_via") or "ULDK"
+    parcel = {
+        "id": first.get("id"),
+        "voivodeship": first.get("voivodeship"), "county": first.get("county"),
+        "commune": first.get("commune"), "region": first.get("region"),
+        "parcel_no": ", ".join(r.get("parcel_no") for r in resolved if r.get("parcel_no")),
+        "teryt_gmina": idparts[0],
+        "obreb_number": idparts[1] if len(idparts) > 1 else admin.get("obreb_number"),
+        "geoportal_url": first.get("geoportal_url"),
+        "parcels": [{"parcel_no": r.get("parcel_no"), "id": r.get("id"),
+                     "geoportal_url": r.get("geoportal_url"), "area_m2_geom": r.get("area_m2_geom"),
+                     "lat": r.get("lat"), "lon": r.get("lon")} for r in resolved],
+        "area_m2_geom": area_total,
+        "area_m2_offer": round(offer_area) if offer_area else None,
+        "lat": round(lat, 6), "lon": round(lon, 6),
+        "coords_orientacyjne": False,          # współrzędne z geoportalu — PEWNE
+        "confirmed": True,
+        "parcel_source": f"ogłoszenie+ULDK ({via})",
+        "srid": 2180,
+    }
+    notes = [f"Numer działki z ogłoszenia rozwiązany w ULDK ({parcel['parcel_no']}, {via}) — POZYCJA z "
+             f"geoportalu, nie ze współrzędnych ogłoszenia. Współrzędne pewne."]
+    return parcel, notes + _resolved_mismatch_notes(parcel, admin, offer_area)
+
+
+def _resolved_mismatch_notes(parcel: dict, admin: dict, offer_area: float | None) -> list[str]:
+    notes: list[str] = []
+    # sygnał: rozwiązano w innym obrębie niż wskazywały współrzędne (typowe, gdy w ofercie adres agencji)
+    if admin.get("region") and parcel["region"] and admin["region"] != parcel["region"]:
+        notes.append(f"Działka leży w obrębie „{parcel['region']}”, a współrzędne z ogłoszenia trafiały "
+                     f"w obręb „{admin['region']}” — numer działki miał pierwszeństwo.")
+    area_total = parcel["area_m2_geom"]
+    if offer_area and area_total and abs(area_total - offer_area) / offer_area > 0.2:
+        notes.append(f"Uwaga: suma pól z geometrii ({area_total} m²) różni się od powierzchni z oferty "
+                     f"({round(offer_area)} m²) — sprawdź, czy numery obejmują całą ofertę.")
+    return notes
+
+
+def _confirm_by_area(parcel: dict, offer_area: float | None) -> list[str]:
+    """Brak rozwiązanego numeru: działka spod współrzędnych z ogłoszenia jest ORIENTACYJNA, a potwierdza
+    ją tylko zgodność pola z ofertą. Uzupełnia `parcel` w miejscu, zwraca uwagi."""
+    if "error" in parcel:
+        return []
+    parcel["coords_orientacyjne"] = True
+    geom = parcel.get("area_m2_geom")
+    parcel["area_m2_offer"] = round(offer_area) if offer_area else None
+    parcel["area_match"] = abs(geom - offer_area) / offer_area <= 0.15 if offer_area and geom else None
+    parcel["confirmed_by_area"] = parcel["area_match"] is True
+    if parcel["area_match"] is False:
+        return [f"Działka NIEpotwierdzona: pole z geometrii ({geom} m²) ≠ powierzchnia z oferty "
+                f"({round(offer_area)} m²) — punkt z ogłoszenia trafił w inną parcelę. "
+                f"Nie używaj nr działki bez weryfikacji (wskaż punkt na mapie / nr z ogłoszenia)."]
+    if parcel["area_match"] is None:
+        return ["Brak powierzchni do porównania — działka niepotwierdzona; nr tylko jeśli wprost w ogłoszeniu."]
+    return []
+
+
 def analyze(lat: float, lon: float, radius: int = 15000, skip_pois: bool = False,
             offer_area: float | None = None, parcel_nos: list[str] | None = None,
             region_names: list[str] | None = None, nuisance_radius: int = 2500,
@@ -706,95 +809,18 @@ def analyze(lat: float, lon: float, radius: int = 15000, skip_pois: bool = False
         notes.append(by_xy["error"])
     admin = by_xy if "error" not in by_xy else {}
 
-    # DETERMINISTYCZNE rozwiązanie numeru(ów) działki podanych WPROST w ogłoszeniu (wyłuskuje je skill/LLM
-    # i podaje przez --parcel-no; nazwę obrębu/miejscowości przez --region-name). NUMER MA PIERWSZEŃSTWO
-    # NAD WSPÓŁRZĘDNYMI z portalu, więc kolejność:
-    #   1) nazwa obrębu + numer (GetParcelByIdOrNr) — walidacja powiatem spod współrzędnych + polem z oferty,
-    #   2) fallback: obręb spod współrzędnych + numer (GetParcelById) — gdy nazwa nie zadziałała/nie podano.
-    resolved: list[dict] = []
-    if parcel_nos:
-        # kandydaci nazw obrębu: najpierw jawnie podane, potem miejscowość spod współrzędnych (bywa == obręb)
-        name_cands = [n for n in (region_names or []) if n and n.strip()]
-        if admin.get("region") and admin["region"] not in name_cands:
-            name_cands.append(admin["region"])
-        for no in parcel_nos:
-            cand: dict | None = None
-            via = None
-            for nm in name_cands:
-                picked = _pick_candidate(fetch_parcels_by_name_nr(f"{nm} {no}"), admin, offer_area)
-                if picked:
-                    cand, via = picked, f'nazwa obrębu „{nm}” + nr'
-                    break
-            if not cand and admin.get("teryt_gmina") and admin.get("obreb_number"):
-                res = fetch_parcel_by_id(f"{admin['teryt_gmina']}.{admin['obreb_number']}.{no}")
-                if "error" not in res:
-                    cand, via = res, "obręb spod współrzędnych + nr"
-            if cand:
-                cand["_via"] = via
-                resolved.append(cand)
-            else:
-                notes.append(f"Nie rozwiązano nr działki {no} — ani po nazwie obrębu "
-                             f"({', '.join(name_cands) or 'brak nazwy'}), ani spod współrzędnych.")
-
-    eff_lat, eff_lon = lat, lon
-    centroid = None
+    resolved, res_notes = _resolve_parcel_nos(parcel_nos or [], region_names, admin, offer_area)
+    notes += res_notes
     if resolved:
-        # POZYCJĘ OKREŚLA DZIAŁKA Z GEOPORTALU (nie współrzędne z ogłoszenia — te są orientacyjne).
-        first = resolved[0]
-        eff_lat, eff_lon = first.get("lat", lat), first.get("lon", lon)
-        centroid = first.get("centroid_2180")
-        area_total = sum(r.get("area_m2_geom") or 0 for r in resolved) or None
-        # TERYT gminy/obrębu z ID ROZWIĄZANEJ działki (a NIE z by-XY — obręb bywa inny niż spod współrzędnych)
-        idparts = str(first.get("id") or "").split(".")
-        via = first.get("_via") or "ULDK"
-        parcel = {
-            "id": first.get("id"),
-            "voivodeship": first.get("voivodeship"), "county": first.get("county"),
-            "commune": first.get("commune"), "region": first.get("region"),
-            "parcel_no": ", ".join(r.get("parcel_no") for r in resolved if r.get("parcel_no")),
-            "teryt_gmina": idparts[0] if len(idparts) > 0 else admin.get("teryt_gmina"),
-            "obreb_number": idparts[1] if len(idparts) > 1 else admin.get("obreb_number"),
-            "geoportal_url": first.get("geoportal_url"),
-            "parcels": [{"parcel_no": r.get("parcel_no"), "id": r.get("id"),
-                         "geoportal_url": r.get("geoportal_url"), "area_m2_geom": r.get("area_m2_geom"),
-                         "lat": r.get("lat"), "lon": r.get("lon")} for r in resolved],
-            "area_m2_geom": area_total,
-            "area_m2_offer": round(offer_area) if offer_area else None,
-            "lat": round(eff_lat, 6), "lon": round(eff_lon, 6),
-            "coords_orientacyjne": False,          # współrzędne z geoportalu — PEWNE
-            "confirmed": True,
-            "parcel_source": f"ogłoszenie+ULDK ({via})",
-            "srid": 2180,
-        }
-        nums = parcel["parcel_no"]
-        notes.append(f"Numer działki z ogłoszenia rozwiązany w ULDK ({nums}, {via}) — POZYCJA z geoportalu, "
-                     f"nie ze współrzędnych ogłoszenia. Współrzędne pewne.")
-        # sygnał: rozwiązano w innym obrębie niż wskazywały współrzędne (typowe, gdy w ofercie adres agencji)
-        if admin.get("region") and parcel["region"] and admin["region"] != parcel["region"]:
-            notes.append(f"Działka leży w obrębie „{parcel['region']}”, a współrzędne z ogłoszenia trafiały "
-                         f"w obręb „{admin['region']}” — numer działki miał pierwszeństwo.")
-        if offer_area and area_total and abs(area_total - offer_area) / offer_area > 0.2:
-            notes.append(f"Uwaga: suma pól z geometrii ({area_total} m²) różni się od powierzchni z oferty "
-                         f"({round(offer_area)} m²) — sprawdź, czy numery obejmują całą ofertę.")
+        eff_lat, eff_lon = resolved[0].get("lat", lat), resolved[0].get("lon", lon)
+        centroid = resolved[0].get("centroid_2180")
+        parcel, parcel_notes = _parcel_from_resolved(resolved, admin, offer_area, eff_lat, eff_lon)
     else:
-        # Brak rozwiązanego numeru — dotychczasowa logika: współrzędne ORIENTACYJNE, potwierdzenie po polu.
+        eff_lat, eff_lon = lat, lon
         parcel = by_xy
-        if "error" not in parcel:
-            parcel["coords_orientacyjne"] = True
-            geom = parcel.get("area_m2_geom")
-            parcel["area_m2_offer"] = round(offer_area) if offer_area else None
-            if offer_area and geom:
-                parcel["area_match"] = abs(geom - offer_area) / offer_area <= 0.15
-            else:
-                parcel["area_match"] = None
-            parcel["confirmed_by_area"] = parcel["area_match"] is True
-            if parcel["area_match"] is False:
-                notes.append(f"Działka NIEpotwierdzona: pole z geometrii ({geom} m²) ≠ powierzchnia z oferty "
-                             f"({round(offer_area)} m²) — punkt z ogłoszenia trafił w inną parcelę. "
-                             f"Nie używaj nr działki bez weryfikacji (wskaż punkt na mapie / nr z ogłoszenia).")
-            elif parcel["area_match"] is None:
-                notes.append("Brak powierzchni do porównania — działka niepotwierdzona; nr tylko jeśli wprost w ogłoszeniu.")
-        centroid = parcel.get("centroid_2180") if isinstance(parcel, dict) else None
+        parcel_notes = _confirm_by_area(parcel, offer_area)
+        centroid = parcel.get("centroid_2180")
+    notes += parcel_notes
 
     if not centroid:  # fallback: przelicz punkt wejściowy WGS84 -> PL-1992
         cx, cy = wgs84_to_pl1992(eff_lat, eff_lon)
@@ -805,24 +831,18 @@ def analyze(lat: float, lon: float, radius: int = 15000, skip_pois: bool = False
     if "error" in terrain:
         notes.append(terrain["error"])
     pois = {} if skip_pois else fetch_pois(eff_lat, eff_lon, radius)
-    for cat, val in pois.items():
-        if isinstance(val, dict) and "error" in val:
-            notes.append(val["error"])
+    notes += [v["error"] for v in pois.values() if isinstance(v, dict) and "error" in v]
     # UCIĄŻLIWOŚCI — osobno i w małym promieniu; to jest sprawdzenie rzeczy, o których ogłoszenie milczy
     nuisances = {} if skip_pois else fetch_nuisances(eff_lat, eff_lon, nuisance_radius)
-    if isinstance(nuisances, dict) and "error" in nuisances:
-        notes.append(nuisances["error"])
-    else:
-        notes.extend(nuisance_notes(nuisances))
+    notes += nuisance_notes(nuisances)
     # OSUWISKA — tanie (2-3 zapytania HTTP), więc nie chowamy ich za --skip-pois, który wyłącza Overpassa
     landslides = fetch_landslides(eff_lat, eff_lon, landslide_radius)
-    notes.extend(landslide_notes(landslides))
+    notes += landslide_notes(landslides)
     notes.append("Przeznaczenie (MPZP/WZ), transakcje (RCiWN) i właściciel (KW) — brak otwartego API; "
                  "patrz links.mpzp_hint / rcwin_hint / ekw_hint (weryfikacja ręczna).")
     links = build_links(eff_lat, eff_lon, parcel)
     # Google Maps do sekcji danych ewidencyjnych — zawsze, gdy mamy współrzędne (rozwiązane lub orientacyjne).
-    if isinstance(parcel, dict):
-        parcel["gmaps_url"] = f"https://www.google.com/maps?q={eff_lat},{eff_lon}"
+    parcel["gmaps_url"] = f"https://www.google.com/maps?q={eff_lat},{eff_lon}"
     return {
         "input": {"lat": lat, "lon": lon, "radius_m": radius,
                   "position_lat": eff_lat, "position_lon": eff_lon,
